@@ -232,6 +232,17 @@ class TestParseNativeYaml(unittest.TestCase):
 
         self.assertTrue(len(expected_kernel_entry) == 0)
 
+    def test_custom_op_replaces_aten_op(self) -> None:
+        parsed_yaml, custom_ops_parsed_yaml = parse_yaml_files(
+            aten_yaml_path=self.aten_yaml_path,
+            tags_yaml_path=self.tags_yaml_path,
+            native_yaml_path=None,
+            custom_ops_yaml_path=self.aten_yaml_path,
+            selector=SelectiveBuilder.get_nop_selector(),
+            use_aten_lib=True,
+        )
+        self.assertEqual(parsed_yaml, custom_ops_parsed_yaml)
+
     def _generate_add_registration(
         self, tags_path: str | None = None, aten_yaml_path: str | None = None
     ) -> str:

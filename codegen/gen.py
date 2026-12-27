@@ -856,7 +856,11 @@ def parse_yaml_files(
         if not isinstance(custom_ops_indices, ETKernelIndex):
             custom_ops_indices = ETKernelIndex.from_backend_indices(custom_ops_indices)
 
-        combined_functions = translated_functions + custom_ops_functions
+        # A custom op replaces an ATen op of the same name.
+        functions = translated_functions + custom_ops_functions
+        combined_functions = list(
+            {(f.namespace, f.func.name): f for f in functions}.values()
+        )
         combined_kernel_index = ETKernelIndex.merge_indices(
             translated_indices, custom_ops_indices
         )

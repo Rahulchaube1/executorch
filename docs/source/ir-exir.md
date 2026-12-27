@@ -165,6 +165,11 @@ print(_return.allowed_types)
 
 These constraints are helpful for someone who wants to write a custom kernel for this operator. Also inside EXIR, we offer a validator to check if the graph is still complying with these dtype constraints, after custom transformations.
 
+Unlike the ATen operator, the Edge operator `nonzero` returns its result in
+row-major order, so a kernel or a backend that implements it must write the
+result row by row. A backend that traces the graph again sees the ATen operator,
+followed by a copy to row-major order.
+
 ### Op Set (WIP)
 
 Check out
