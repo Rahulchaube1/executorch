@@ -20,7 +20,14 @@ from executorch.examples.llm_server.python.tool_parsers.types import (
     ToolCallItem,
 )
 
-from ..framing import _masked_text, FenceTracker, recipient_headers, wire_tool_name
+from ..framing import (
+    _masked_text,
+    FenceTracker,
+    recipient_headers,
+    RESERVED_RECIPIENTS,
+    unfinished_tool_header,
+    wire_tool_name,
+)
 from .schema import ToolOutputBudget, ToolOutputError, ToolSchema
 
 _FUNCTION_CALLS_OPEN = "<atem:function_calls>"
@@ -47,6 +54,7 @@ class _Invocation:
 
 class _Syntax:
     def __init__(self, text):
+        self.pending_header = None
         self.invocations = {}
         self.markers = []
         self.wrapper_ends = {}
@@ -120,16 +128,17 @@ class _Syntax:
             self._active = None
 
     def mark_cutoff(self):
-        # Run the trailing candidate through exactly the same eligibility checks
-        # as a complete opener. Never add a marker inside a parameter value.
         text = self.text
+        if self.parameters and self.parameters[-1][1] == len(text):
+            return  # Unterminated parameter values cannot start another header.
+        self.pending_header = unfinished_tool_header(text)
+        # An EOF marker represents an empty body only if the framing scan
+        # confirms an adjacent recipient header outside quoted text.
+        if self.pending_header is not None or text.rstrip().endswith("<|message|>"):
+            self.markers.append(len(text))
+            return
         start = text.rfind("<")
         if start < 0:
-            return
-        if self.parameters and self.parameters[-1][0] <= start < self.parameters[-1][1]:
-            return
-        if text.rstrip().endswith("<|message|>"):
-            self.markers.append(len(text))
             return
         width = len(text) - start
         if any(
@@ -147,7 +156,7 @@ class _Syntax:
 def _tool_blocks(text, syntax=None):
     syntax = syntax if syntax is not None else _Syntax(text)
     visible = _masked_text(text, syntax.parameters)
-    headers = iter(recipient_headers(visible))
+    headers = iter(recipient_headers(visible, trailing=syntax.pending_header))
     following = next(headers, None)
     header = None
     offset = scanned = 0
@@ -182,9 +191,7 @@ def _tool_blocks(text, syntax=None):
         adjacent = header is not None and not header_text
         if (
             fences.in_fence
-            or (
-                header is not None and header.group(1) in ("self", "user", "commentary")
-            )
+            or (header is not None and header.group(1) in RESERVED_RECIPIENTS)
             or (not adjacent and line_text)
         ):
             # An ineligible wrapper owns its children, including bare invokes,
@@ -196,7 +203,7 @@ def _tool_blocks(text, syntax=None):
                     excluded_until = min(excluded_until, following.start())
             continue
         if start == len(text) and not adjacent:
-            return  # An empty body is incomplete only after a real tool header.
+            return
         end = syntax.block_end(start)
         yield start, end, header.start() if adjacent else start
         if end is None:
@@ -241,9 +248,9 @@ class AtemToolCallDetector:
         offset = 0
         incomplete = False
         budget = ToolOutputBudget()
-        syntax = _Syntax(text)
         cutoff = finish_reason == "length" or truncated
-        if cutoff and tools:
+        syntax = _Syntax(text)
+        if cutoff:
             syntax.mark_cutoff()
         invocations = iter(syntax.invocations.values())
         invocation = next(invocations, None)
